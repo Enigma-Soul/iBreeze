@@ -257,12 +257,8 @@ final class PluginRuntime: @unchecked Sendable {
 
     private static func makeContext() throws -> JSContext {
         guard let context = JSContext() else { throw PluginError.runtimeUnavailable }
-        context.exceptionHandler = { _, exception in
-            // 异常由 throwIfException 统一转成 Swift 错误，这里只做兜底记录
-            guard let exception else { return }
-            Logger(subsystem: "com.enigma-soul.ibreeze", category: "PluginRuntime")
-                .error("JS 异常: \(exception.toString() ?? "unknown", privacy: .public)")
-        }
+        // 保留 JavaScriptCore 默认处理器，将未捕获异常写入 context.exception，
+        // 供 throwIfException 在脚本执行后转成 Swift 错误。
         return context
     }
 
