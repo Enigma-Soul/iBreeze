@@ -15,6 +15,8 @@ final class HomeViewModel {
         case page(FunctionPageViewModel)
         /// 仍需要跳转的入口（如跳去搜索）
         case route(title: String, route: AppRoute)
+        case searchOnly(InstalledPlugin)
+        case failed(String)
         case unsupported(String)
     }
 
@@ -25,25 +27,29 @@ final class HomeViewModel {
     var selectedSourceID: String?
     var selectedEntryID: String?
 
-    private var registry: PluginRegistry { .shared }
+    private let registry: PluginRegistry
+    private var generation = 0
+
+    init(registry: PluginRegistry = .shared) {
+        self.registry = registry
+    }
 
     var selectedSource: InstalledPlugin? {
         sources.first { $0.uuid == selectedSourceID }
     }
 
-    /// 当前源没有浏览入口时，只能靠搜索（不少插件是这种）
-    var selectedSourceNeedsSearch: Bool {
-        selectedSourceID != nil && entries.isEmpty
+    func reload() async {
+        let previous = selectedSource
+        sources = registry.installed
+        if let current = selectedSource {
+            guard previous != current else { return }
+        } else {
+            selectedSourceID = sources.first?.uuid
+        }
+        await loadEntries()
     }
 
-    func reload() async {
-        sources = registry.installed
-
-        // 选中的源还在就保持不变，被卸载才回退到第一个
-        if let selectedSourceID, sources.contains(where: { $0.uuid == selectedSourceID }) {
-            return
-        }
-        selectedSourceID = sources.first?.uuid
+    func retry() async {
         await loadEntries()
     }
 
@@ -60,6 +66,9 @@ final class HomeViewModel {
 
     /// 取当前源的入口。除列表外，插件还可能提供自定义页面、云端收藏等
     private func loadEntries() async {
+        // 同一 UUID 也可能已更新，只有最新请求可以回写首页。
+        generation += 1
+        let requestID = generation
         content = nil
         entries = []
         selectedEntryID = nil
@@ -67,12 +76,23 @@ final class HomeViewModel {
         guard let source = selectedSource else { return }
 
         // 云端收藏要先问插件有没有实现，不然点了只会得到一句报错，等于死路
-        let plugin = try? await registry.source(for: source.uuid)
-        let supportsCloudFavorite = await plugin?.exportsFunction("getCloudFavoriteSceneBundle") ?? false
+        let supportsCloudFavorite: Bool
+        do {
+            let plugin = try await registry.source(for: source.uuid)
+            supportsCloudFavorite = await plugin.exportsFunction("getCloudFavoriteSceneBundle")
+        } catch {
+            guard requestID == generation else { return }
+            content = .failed(error.localizedDescription)
+            return
+        }
+        guard requestID == generation else { return }
 
         entries = source.functions.filter { isSupported($0, supportsCloudFavorite: supportsCloudFavorite) }
 
-        guard let first = entries.first else { return }
+        guard let first = entries.first else {
+            content = .searchOnly(source)
+            return
+        }
         selectedEntryID = first.id
         await loadSelectedEntry()
     }
@@ -87,6 +107,8 @@ final class HomeViewModel {
     }
 
     private func loadSelectedEntry() async {
+        generation += 1
+        let requestID = generation
         content = nil
 
         guard let sourceID = selectedSourceID,
@@ -115,12 +137,14 @@ final class HomeViewModel {
             do {
                 let source = try await registry.source(for: sourceID)
                 let scene = try await source.cloudFavoriteScene()
+                guard requestID == generation else { return }
                 guard let request = scene.request else {
                     content = .unsupported("云端收藏没有提供取数信息")
                     return
                 }
                 await showList(scene: scene, request: request, sourceID: sourceID)
             } catch {
+                guard requestID == generation else { return }
                 content = .unsupported(error.localizedDescription)
             }
 

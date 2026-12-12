@@ -22,7 +22,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showsSettings) { settingsDrawer }
         .task { await viewModel.reload() }
-        .onChange(of: registry.installed.map(\.uuid)) { _, _ in
+        .onChange(of: registry.installed) { _, _ in
             Task { await viewModel.reload() }
         }
     }
@@ -130,7 +130,24 @@ struct HomeView: View {
                 systemImage: "puzzlepiece.extension",
                 description: Text("点右上角齿轮进「插件管理」安装后即可浏览")
             )
-        } else if let source = viewModel.selectedSource, viewModel.selectedSourceNeedsSearch {
+        } else {
+            entryContent
+        }
+    }
+
+    @ViewBuilder
+    private var entryContent: some View {
+        switch viewModel.content {
+        case .failed(let message):
+            ContentUnavailableView {
+                Label("插件加载失败", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("重试") { Task { await viewModel.retry() } }
+                    .buttonStyle(.borderedProminent)
+            }
+        case .searchOnly(let source):
             ContentUnavailableView {
                 Label("只能搜索", systemImage: "magnifyingglass")
             } description: {
@@ -141,14 +158,6 @@ struct HomeView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
-        } else {
-            entryContent
-        }
-    }
-
-    @ViewBuilder
-    private var entryContent: some View {
-        switch viewModel.content {
         case .list(let list):
             ComicResultList(
                 items: list.items,

@@ -186,3 +186,44 @@ struct PluginInstallerTests {
         #expect(store.installed().isEmpty)
     }
 }
+
+@MainActor
+@Suite("首页插件状态")
+struct HomePluginTests {
+    @Test("加载失败后可重试，同一 UUID 更新也会重新加载")
+    func retryAndUpdate() async throws {
+        let store = makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let manifest = try JSONDecoder().decode(
+            PluginManifest.self,
+            from: Data(#"{"name":"首页测试","uuid":"home-test","version":"1"}"#.utf8)
+        )
+        var plugin = InstalledPlugin(manifest: manifest)
+        try store.save(plugin, bundle: "throw new Error('bad bundle');")
+        let registry = PluginRegistry(store: store)
+        let home = HomeViewModel(registry: registry)
+        await home.reload()
+        guard case .failed = home.content else {
+            Issue.record("加载失败时应提供重试")
+            return
+        }
+
+        try store.save(plugin, bundle: "module.exports = {};")
+        await home.retry()
+        guard case .searchOnly = home.content else {
+            Issue.record("加载成功且没有浏览入口时才显示只能搜索")
+            return
+        }
+
+        await registry.close(uuid: plugin.uuid)
+        plugin.version = "2"
+        try store.save(plugin, bundle: "throw new Error('bad update');")
+        registry.reload()
+        await home.reload()
+        #expect(home.selectedSource?.version == "2")
+        guard case .failed = home.content else {
+            Issue.record("更新后不应保留旧插件的只能搜索状态")
+            return
+        }
+    }
+}
