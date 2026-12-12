@@ -9,6 +9,10 @@ final class PluginLoginViewModel {
         let key: String
         let kind: String
         let label: String
+        let fetch: String?
+        let verify: String?
+        let refreshText: String?
+        let required: Bool
         var value: String
 
         var id: String { key }
@@ -31,13 +35,40 @@ final class PluginLoginViewModel {
     /// 退出登录的 fnPath
     private(set) var signOutPath: String?
 
-    init(pluginID: String, notice: String? = nil) {
+    private let registry: PluginRegistry
+
+    init(pluginID: String, notice: String? = nil, registry: PluginRegistry = .shared) {
+        self.registry = registry
         self.pluginID = pluginID
         self.notice = notice
     }
 
+    private(set) var attempt = 0
+    private(set) var inputRevision = 0
+
+    var payload: [String: Any] {
+        var values: [String: String] = [:]
+        for field in fields where field.kind != "slider-captcha" || !field.value.isEmpty {
+            values[field.key] = field.value
+        }
+        var result: [String: Any] = values
+        result["values"] = values
+        result["extern"] = [String: String]()
+        return result
+    }
+
+    func challenge(_ path: String?, payload: [String: Any]) async throws -> JSONValue {
+        guard let path, !path.isEmpty else { throw PluginError.pluginThrew("插件缺少验证接口") }
+        let source = try await registry.source(for: pluginID)
+        var args = payload
+        args["extern"] = [String: String]()
+        let response = try await source.perform(fnPath: path, payload: args)
+        return response["data"] ?? response
+    }
+
     var canSubmit: Bool {
-        !isSubmitting && fields.contains { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
+        !isSubmitting && fields.allSatisfy { !$0.required || !$0.value.isEmpty }
+            && fields.contains { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     func load() async {
@@ -45,21 +76,31 @@ final class PluginLoginViewModel {
         defer { isLoading = false }
 
         do {
-            let source = try await PluginRegistry.shared.source(for: pluginID)
-            let scheme = try await source.loginScheme()
+            let source = try await registry.source(for: pluginID)
+            let bundle = try await source.perform(fnPath: "getLoginBundle", payload: ["extern": [String: String]()])
+            let scheme = bundle["scheme"] ?? bundle
 
             title = scheme["title"]?.stringValue ?? "登录"
             submitText = scheme["action"]?["submitText"]?.stringValue ?? "登录"
             actionPath = scheme["action"]?["fnPath"]?.stringValue
+                ?? scheme["submitFnPath"]?.stringValue ?? scheme["fnPath"]?.stringValue
 
-            let prefilled = try? await source.loginPrefill()
+            let prefilled = bundle["data"]
             fields = (scheme["fields"]?.arrayValue ?? []).compactMap { item in
                 guard let key = item["key"]?.stringValue else { return nil }
+                let kind = item["kind"]?.stringValue ?? "text"
+                let captcha = item["captcha"] ?? item["slider"]
+                let verification = kind == "captcha-image" || kind == "slider-captcha"
+                let initial = prefilled?["values"]?[key] ?? prefilled?[key]
                 return Field(
                     key: key,
-                    kind: item["kind"]?.stringValue ?? "text",
+                    kind: kind,
                     label: item["label"]?.stringValue ?? key,
-                    value: prefilled?[key]?.stringValue ?? ""
+                    fetch: captcha?["fetchFnPath"]?.stringValue ?? captcha?["createFnPath"]?.stringValue,
+                    verify: captcha?["verifyFnPath"]?.stringValue,
+                    refreshText: captcha?["refreshText"]?.stringValue,
+                    required: verification || item["required"] == .bool(true),
+                    value: verification ? "" : (initial?.stringValue ?? "")
                 )
             }
             signOutPath = await source.signOutPath()
@@ -71,7 +112,12 @@ final class PluginLoginViewModel {
 
     func update(key: String, value: String) {
         guard let index = fields.firstIndex(where: { $0.key == key }) else { return }
+        guard fields[index].value != value else { return }
         fields[index].value = value
+        if fields[index].kind != "slider-captcha" {
+            inputRevision += 1
+            for i in fields.indices where fields[i].kind == "slider-captcha" { fields[i].value = "" }
+        }
     }
 
     /// 返回是否登录成功
@@ -85,14 +131,19 @@ final class PluginLoginViewModel {
         defer { isSubmitting = false }
         errorMessage = nil
 
-        var payload: [String: Any] = [:]
-        for field in fields { payload[field.key] = field.value }
 
         do {
-            let source = try await PluginRegistry.shared.source(for: pluginID)
-            _ = try await source.perform(fnPath: actionPath, payload: payload)
+            let source = try await registry.source(for: pluginID)
+            let response = try await source.perform(fnPath: actionPath, payload: payload)
+            let data = response["data"] ?? response
+            if let message = data["message"]?.stringValue, !message.isEmpty { ToastCenter.shared.show(message) }
+            PluginLoginCenter.shared.signedInPlugin = pluginID
             return true
         } catch {
+            attempt += 1
+            for i in fields.indices where ["slider-captcha", "captcha-image"].contains(fields[i].kind) {
+                fields[i].value = ""
+            }
             errorMessage = error.localizedDescription
             return false
         }
@@ -102,7 +153,7 @@ final class PluginLoginViewModel {
     func signOut() async {
         guard let signOutPath else { return }
         do {
-            let source = try await PluginRegistry.shared.source(for: pluginID)
+            let source = try await registry.source(for: pluginID)
             _ = try await source.perform(fnPath: signOutPath)
         } catch {
             errorMessage = error.localizedDescription

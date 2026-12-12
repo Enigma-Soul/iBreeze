@@ -227,3 +227,88 @@ struct HomePluginTests {
         }
     }
 }
+
+@MainActor
+@Suite("Breeze 新版插件契约")
+struct BreezeBundleTests {
+    private func registry(_ store: PluginStore) throws -> PluginRegistry {
+        let manifest = try JSONDecoder().decode(
+            PluginManifest.self, from: Data(#"{"name":"多标签","uuid":"bundle-test"}"#.utf8)
+        )
+        try store.save(InstalledPlugin(manifest: manifest), bundle: #"""
+        const page = { scheme: { body: { type: 'list', children: [] } }, data: {} };
+        module.exports = {
+          getPluginHomePagesBundle({extern}) {
+            return {data: {pages: [
+              {title: extern.source, page, header: {actions: [{title:'搜索', action:{type:'openSearch'}}]}},
+              {title:'排行', scene:{body:{request:{fnPath:'ranking'}}}}
+            ]}};
+          },
+          getPluginCloudFavoritePagesBundle() {
+            return {data:{pages:[], tabs:[{title:'收藏夹', page}, {title:'待读', page}]}};
+          },
+          getLoginBundle() {
+            return {scheme:{submitFnPath:'login', fields:[
+              {key:'account'}, {key:'code',kind:'captcha-image',captcha:{fetchFnPath:'image'}},
+              {key:'pass',kind:'slider-captcha',slider:{createFnPath:'create',verifyFnPath:'verify'}}
+            ]}, data:{values:{account:'reader'}}};
+          },
+          image() { return {image:'abc'}; },
+          create({values}) { return {data:{token:values.account}}; },
+          verify({token}) { return {pass:token + '-pass'}; },
+          login({account, values}) {
+            if (account !== values.account || values.pass !== 'reader-pass' || values.code !== '123')
+              throw new Error('wrong fields');
+            return {ok:true};
+          }
+        };
+        """#)
+        return PluginRegistry(store: store)
+    }
+
+    @Test("首页支持内嵌页面、列表和操作，云收藏延迟展开多个标签")
+    func tabs() async throws {
+        let store = makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let registry = try registry(store)
+        let home = HomeViewModel(registry: registry)
+        await home.reload()
+        #expect(home.entries.map(\.title) == ["bundle-test", "排行", "云收藏"])
+        #expect(home.headers.first?.action.type == "openSearch")
+        guard case .page(let model) = home.content else { Issue.record("没有内嵌页面"); return }
+        #expect(model.page != nil)
+        let scene = try #require(home.entries.dropFirst().first?.action.payload?.scene)
+        #expect(scene.request?.fnPath == "ranking")
+        #expect(scene.source == "bundle-test")
+        let cloud = try #require(home.entries.last)
+        await home.select(entryID: cloud.id)
+        #expect(home.entries.map(\.title) == ["bundle-test", "排行", "收藏夹", "待读"])
+        #expect(home.headers.isEmpty)
+        await registry.close(uuid: "bundle-test")
+    }
+
+    @Test("验证码路径、预填值、新旧登录参数及一次性凭证失效")
+    func login() async throws {
+        let store = makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let registry = try registry(store)
+        let model = PluginLoginViewModel(pluginID: "bundle-test", registry: registry)
+        await model.load()
+        #expect(model.fields.first?.value == "reader")
+        #expect(!model.canSubmit)
+        let image = try await model.challenge(model.fields.dropFirst().first?.fetch, payload: [:])
+        #expect(image["image"]?.stringValue == "abc")
+        let puzzle = try await model.challenge(model.fields.last?.fetch, payload: model.payload)
+        let token = try #require(puzzle["token"]?.stringValue)
+        let result = try await model.challenge(model.fields.last?.verify, payload: ["token": token])
+        let pass = try #require(result["pass"]?.stringValue)
+        model.update(key: "pass", value: pass)
+        model.update(key: "code", value: "123")
+        #expect(!model.canSubmit)
+        model.update(key: "pass", value: pass)
+        #expect(model.canSubmit)
+        let success = await model.submit()
+        #expect(success)
+        await registry.close(uuid: "bundle-test")
+    }
+}

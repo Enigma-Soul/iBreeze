@@ -14,9 +14,10 @@ final class FunctionPageViewModel {
     let title: String
     private let pageID: String
 
-    init(sourceID: String, pageID: String, title: String = "") {
+    init(sourceID: String, pageID: String, title: String = "", page: FunctionPage? = nil) {
         self.sourceID = sourceID
         self.pageID = pageID
+        self.page = page
         self.title = title
     }
 

@@ -22,6 +22,11 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showsSettings) { settingsDrawer }
         .task { await viewModel.reload() }
+        .onChange(of: PluginLoginCenter.shared.signedInPlugin) { _, id in
+            guard let id else { return }
+            PluginLoginCenter.shared.signedInPlugin = nil
+            if id == viewModel.selectedSourceID { Task { await viewModel.retry() } }
+        }
         .onChange(of: registry.installed) { _, _ in
             Task { await viewModel.reload() }
         }
@@ -100,6 +105,29 @@ struct HomeView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        if let source = viewModel.selectedSource, !viewModel.headers.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("页面操作", systemImage: "ellipsis.circle") {
+                    ForEach(Array(viewModel.headers.enumerated()), id: \.offset) { _, header in
+                        if let route = PluginActionRouter.route(for: header.action, sourceID: source.uuid, sourceName: source.name) {
+                            NavigationLink(header.title, value: route)
+                        } else if header.action.type == "openWeb", let raw = header.action.payload?.url,
+                                  let url = URL(string: raw), ["http", "https"].contains(url.scheme ?? "") {
+                            Link(header.title, destination: url)
+                        } else if header.action.type == "openCloudFavorite" {
+                            Button(header.title) {
+                                if let target = viewModel.entries.first(where: {
+                                    ["cloudPages", "openCloudFavorite"].contains($0.action.type)
+                                    || $0.id.hasPrefix("getPluginCloudFavoritePagesBundle:")
+                                }) { Task { await viewModel.select(entryID: target.id) } }
+                            }
+                        } else {
+                            Text(header.title + "（暂不支持）")
+                        }
+                    }
+                }
+            }
+        }
         if let list = activeFilterList {
             ToolbarItem(placement: .topBarTrailing) {
                 FilterMenu(
@@ -139,6 +167,7 @@ struct HomeView: View {
     private var entryContent: some View {
         switch viewModel.content {
         case .failed(let message):
+            pinnedEntryStrip
             ContentUnavailableView {
                 Label("插件加载失败", systemImage: "exclamationmark.triangle")
             } description: {

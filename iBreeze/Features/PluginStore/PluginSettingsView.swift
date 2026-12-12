@@ -28,6 +28,8 @@ final class PluginSettingsViewModel {
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     /// 插件是否支持登录（声明了 `getLoginBundle`）
+    private(set) var loginTitle = "登录"
+    private(set) var loginSubtitle: String?
     private(set) var supportsLogin = false
     /// 退出登录的 fnPath，插件没导出就为 nil
     private(set) var signOutPath: String?
@@ -50,6 +52,10 @@ final class PluginSettingsViewModel {
 
             let bundle = try await source.settingsBundle()
 
+            let data = bundle["data"]
+            loginTitle = data?["loginTitle"]?.nonBlank ?? "登录"
+            loginSubtitle = data?["loginSubtitle"]?.nonBlank
+            if case .bool(let enabled)? = data?["canLogin"] { supportsLogin = enabled }
             values = bundle["data"]?["values"]?.objectValue ?? [:]
 
             sections = (bundle["scheme"]?["sections"]?.arrayValue ?? []).compactMap { section in
@@ -150,6 +156,7 @@ struct PluginSettingsView: View {
 
     var body: some View {
         Form {
+            NavigationLink("插件详情") { PluginDetailView(plugin: plugin) }
             accountSection
 
             if viewModel.sections.isEmpty {
@@ -202,7 +209,14 @@ struct PluginSettingsView: View {
     private var accountSection: some View {
         if viewModel.supportsLogin {
             Section {
-                Button("登录") { showsLogin = true }
+                Button { showsLogin = true } label: {
+                    VStack(alignment: .leading) {
+                        Text(viewModel.loginTitle)
+                        if let subtitle = viewModel.loginSubtitle {
+                            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
 
                 if viewModel.signOutPath != nil {
                     Button("退出登录", role: .destructive) { confirmsSignOut = true }

@@ -19,7 +19,7 @@ enum PluginActionRouter {
                 filterExtern: scene.filter?.extern
             )
 
-        case "openComicDetail":
+        case "openComicDetail", "openComicInfo":
             guard let comicID = action.payload?.comicId, !comicID.isEmpty else { return nil }
             return .comicDetail(sourceID: sourceID, comicID: comicID)
 
