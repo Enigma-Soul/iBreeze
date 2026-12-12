@@ -86,11 +86,13 @@ final class HomeViewModel {
 
         do {
             let plugin = try await registry.source(for: source.uuid)
-            let legacy = await plugin.exportsFunction("getCloudFavoriteSceneBundle")
-            let cloud = await plugin.exportsFunction("getPluginCloudFavoritePagesBundle")
+            let exportsLegacy = await plugin.exportsFunction("getCloudFavoriteSceneBundle")
+            let legacy = source.haveCloudFavorite != false && exportsLegacy
+            let exportsCloud = await plugin.exportsFunction("getPluginCloudFavoritePagesBundle")
+            let cloud = source.haveCloudFavorite != false && exportsCloud
             var items = source.functions.filter { isSupported($0, supportsCloudFavorite: legacy && !cloud) }
             var home: [PluginHomeTab] = []
-            if await plugin.exportsFunction("getPluginHomePagesBundle") {
+            if source.haveHome != false, await plugin.exportsFunction("getPluginHomePagesBundle") {
                 do {
                     home = try await fetchTabs(plugin, path: "getPluginHomePagesBundle")
                 } catch {

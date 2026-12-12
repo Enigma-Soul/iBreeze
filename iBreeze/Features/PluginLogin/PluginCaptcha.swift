@@ -12,6 +12,7 @@ struct PluginCaptcha: View {
     @State private var track: [[Double]] = []
 
     private struct Puzzle {
+        let revision: Int
         let token: String
         let piece: UIImage
         let width: CGFloat
@@ -94,7 +95,8 @@ struct PluginCaptcha: View {
             let result = try await model.challenge(field.verify, payload: [
                 "token": puzzle.token, "x": (x * 10).rounded() / 10, "track": track
             ])
-            guard let pass = result["pass"]?.stringValue, !pass.isEmpty else {
+            guard model.inputRevision == puzzle.revision else { return }
+            guard let pass = result["pass"]?.nonBlank else {
                 throw PluginError.pluginThrew("验证失败，请刷新后重试")
             }
             model.update(key: field.key, value: pass)
@@ -124,18 +126,21 @@ struct PluginCaptcha: View {
         resetDrag()
         model.update(key: field.key, value: "")
         do {
+            let revision = model.inputRevision
             let data = try await model.challenge(field.fetch, payload: slider ? model.payload : [:])
             try Task.checkCancellation()
             let invalid = PluginError.pluginThrew("验证码数据无效，请刷新")
             if slider {
                 func number(_ key: String, _ fallback: Double) -> CGFloat {
-                    CGFloat(Double(data[key]?.stringValue ?? "") ?? fallback)
+                    guard let value = Double(data[key]?.stringValue ?? ""), value.isFinite else { return CGFloat(fallback) }
+                    return CGFloat(value)
                 }
                 let w = number("w", 320), h = number("h", 180), size = number("s", 52)
                 guard let token = data["token"]?.stringValue, !token.isEmpty,
                       let background = Self.decode(data["bg"]), let piece = Self.decode(data["piece"]),
                       w > size, size > 0, h > 0, w.isFinite, h.isFinite else { throw invalid }
-                puzzle = Puzzle(token: token, piece: piece, width: w, height: h, size: size, y: number("y", 0))
+                guard revision == model.inputRevision else { return }
+                puzzle = Puzzle(revision: revision, token: token, piece: piece, width: w, height: h, size: size, y: number("y", 0))
                 image = background
             } else {
                 guard let value = Self.decode(data["imageBase64"] ?? data["image"]) else { throw invalid }

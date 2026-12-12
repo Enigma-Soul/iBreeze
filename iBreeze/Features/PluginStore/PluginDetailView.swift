@@ -67,10 +67,3 @@ struct PluginDetailView: View {
         } catch { self.error = error.localizedDescription }
     }
 }
-
-extension JSONValue {
-    var nonBlank: String? {
-        guard let text = stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return text
-    }
-}

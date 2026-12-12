@@ -241,7 +241,7 @@ struct BreezeBundleTests {
           getPluginHomePagesBundle({extern}) {
             return {data: {pages: [
               {title: extern.source, page, header: {actions: [{title:'搜索', action:{type:'openSearch'}}]}},
-              {title:'排行', scene:{body:{request:{fnPath:'ranking'}}}}
+              {title:'排行', scene:{body:{request:{fn_path:'ranking'}}, filter:{request:{fn:'filter'}}}}
             ]}};
           },
           getPluginCloudFavoritePagesBundle() {
@@ -266,6 +266,20 @@ struct BreezeBundleTests {
         return PluginRegistry(store: store)
     }
 
+    @Test("上游无正文标签仍保留菜单，列表动作补齐来源")
+    func headerOnly() throws {
+        let data = Data(#"""
+        {"data":{"tabs":[{"page":{"scheme":{"type":"page"},"data":{"items":[]}},
+          "header":{"actions":[{"type":"openSearch"},{"title":"最新","action":{
+            "type":"openComicList","payload":{"scene":{"list":{"fnPath":"latest"}}}
+          }}]}}]}}
+        """#.utf8)
+        let json = try JSONDecoder().decode(JSONValue.self, from: data)
+        let tabs = PluginHomeTab.parse(json, sourceID: "test", group: "home")
+        #expect(tabs.first?.headers.first?.title == "搜索")
+        #expect(tabs.first?.headers.last?.action.payload?.scene?.source == "test")
+    }
+
     @Test("首页支持内嵌页面、列表和操作，云收藏延迟展开多个标签")
     func tabs() async throws {
         let store = makeStore()
@@ -280,6 +294,7 @@ struct BreezeBundleTests {
         let scene = try #require(home.entries.dropFirst().first?.action.payload?.scene)
         #expect(scene.request?.fnPath == "ranking")
         #expect(scene.source == "bundle-test")
+        #expect(scene.filter?.fnPath == "filter")
         let cloud = try #require(home.entries.last)
         await home.select(entryID: cloud.id)
         #expect(home.entries.map(\.title) == ["bundle-test", "排行", "收藏夹", "待读"])

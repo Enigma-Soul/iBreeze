@@ -172,6 +172,7 @@ final class PluginSource: @unchecked Sendable {
 
     /// 调用插件声明的动作（登录、退出登录…），fnPath 由插件给出而不是宿主写死
     @discardableResult
+    @MainActor
     func perform(fnPath: String, payload: [String: Any] = [:]) async throws -> JSONValue {
         try await invokeJSON(fnPath: fnPath, payloadJSON: try Self.json(payload))
     }

@@ -98,7 +98,7 @@ final class PluginLoginViewModel {
                     label: item["label"]?.stringValue ?? key,
                     fetch: captcha?["fetchFnPath"]?.stringValue ?? captcha?["createFnPath"]?.stringValue,
                     verify: captcha?["verifyFnPath"]?.stringValue,
-                    refreshText: captcha?["refreshText"]?.stringValue,
+                    refreshText: captcha?["refreshText"]?.nonBlank,
                     required: verification || item["required"] == .bool(true),
                     value: verification ? "" : (initial?.stringValue ?? "")
                 )
@@ -130,7 +130,6 @@ final class PluginLoginViewModel {
         isSubmitting = true
         defer { isSubmitting = false }
         errorMessage = nil
-
 
         do {
             let source = try await registry.source(for: pluginID)

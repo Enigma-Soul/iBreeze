@@ -50,6 +50,8 @@ struct FunctionPageContent: View {
         if let body = page.scheme?.body {
             node(body, in: page)
                 .padding(.vertical, 12)
+        } else {
+            ContentUnavailableView("暂无内容", systemImage: "rectangle.stack")
         }
     }
 

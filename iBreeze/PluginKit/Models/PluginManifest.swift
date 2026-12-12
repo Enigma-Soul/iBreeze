@@ -9,6 +9,8 @@ struct PluginManifest: Codable, Hashable, Identifiable, Sendable {
     var describe: String?
     var version: String?
     var home: String?
+    var haveHome: Bool?
+    var haveCloudFavorite: Bool?
     var updateUrl: String?
     var npmName: String?
     var function: [PluginFunctionItem]?

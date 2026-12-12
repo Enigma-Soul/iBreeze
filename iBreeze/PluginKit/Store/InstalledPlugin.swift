@@ -10,6 +10,8 @@ struct InstalledPlugin: Codable, Hashable, Identifiable, Sendable {
     var npmName: String?
     var updateURL: String?
     var home: String?
+    var haveHome: Bool?
+    var haveCloudFavorite: Bool?
     /// `getInfo().function` 的缓存，避免每次启动都跑一次 JS
     var functions: [PluginFunctionItem]
     var installedAt: Date
@@ -26,6 +28,8 @@ struct InstalledPlugin: Codable, Hashable, Identifiable, Sendable {
         npmName = manifest.npmName
         updateURL = manifest.updateUrl
         home = manifest.home
+        haveHome = manifest.haveHome
+        haveCloudFavorite = manifest.haveCloudFavorite
         functions = manifest.function ?? []
         installedAt = now
         updatedAt = now
