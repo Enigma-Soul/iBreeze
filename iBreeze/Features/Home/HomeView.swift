@@ -13,7 +13,8 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             content
-                // 搜索框与插件图标压在最上层，下面的内容从它们背后滑过去
+                // 先撑满首页，避免加载时插件栏跟着进度指示器一起居中。
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top, spacing: 0) { sourceBar }
                 .navigationTitle(AppTab.home.title)
                 .navigationBarTitleDisplayMode(.inline)
