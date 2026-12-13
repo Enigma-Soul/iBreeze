@@ -14,9 +14,10 @@ final class FunctionPageViewModel {
     let title: String
     private let pageID: String
 
-    init(sourceID: String, pageID: String, title: String = "") {
+    init(sourceID: String, pageID: String, title: String = "", page: FunctionPage? = nil) {
         self.sourceID = sourceID
         self.pageID = pageID
+        self.page = page
         self.title = title
     }
 
@@ -49,6 +50,8 @@ struct FunctionPageContent: View {
         if let body = page.scheme?.body {
             node(body, in: page)
                 .padding(.vertical, 12)
+        } else {
+            ContentUnavailableView("暂无内容", systemImage: "rectangle.stack")
         }
     }
 

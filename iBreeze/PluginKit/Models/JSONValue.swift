@@ -80,3 +80,10 @@ extension JSONValue {
         }
     }
 }
+
+extension JSONValue {
+    var nonBlank: String? {
+        guard let text = stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+}

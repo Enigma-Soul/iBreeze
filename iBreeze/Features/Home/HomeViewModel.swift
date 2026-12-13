@@ -15,6 +15,8 @@ final class HomeViewModel {
         case page(FunctionPageViewModel)
         /// 仍需要跳转的入口（如跳去搜索）
         case route(title: String, route: AppRoute)
+        case searchOnly(InstalledPlugin)
+        case failed(String)
         case unsupported(String)
     }
 
@@ -25,25 +27,37 @@ final class HomeViewModel {
     var selectedSourceID: String?
     var selectedEntryID: String?
 
-    private var registry: PluginRegistry { .shared }
+    private let registry: PluginRegistry
+    private var tabs: [String: PluginHomeTab] = [:]
+    private var legacyCloud = false
+    var headers: [PluginHomeTab.Header] { tabs[selectedEntryID ?? ""]?.headers ?? [] }
+
+    private var generation = 0
+
+    init(registry: PluginRegistry = .shared) {
+        self.registry = registry
+    }
 
     var selectedSource: InstalledPlugin? {
         sources.first { $0.uuid == selectedSourceID }
     }
 
-    /// 当前源没有浏览入口时，只能靠搜索（不少插件是这种）
-    var selectedSourceNeedsSearch: Bool {
-        selectedSourceID != nil && entries.isEmpty
+    func reload() async {
+        let previous = selectedSource
+        sources = registry.installed
+        if let current = selectedSource {
+            guard previous != current else { return }
+        } else {
+            selectedSourceID = sources.first?.uuid
+        }
+        await loadEntries()
     }
 
-    func reload() async {
-        sources = registry.installed
-
-        // 选中的源还在就保持不变，被卸载才回退到第一个
-        if let selectedSourceID, sources.contains(where: { $0.uuid == selectedSourceID }) {
+    func retry() async {
+        if selectedEntryID == "ibreeze:cloud" {
+            await loadSelectedEntry()
             return
         }
-        selectedSourceID = sources.first?.uuid
         await loadEntries()
     }
 
@@ -60,21 +74,60 @@ final class HomeViewModel {
 
     /// 取当前源的入口。除列表外，插件还可能提供自定义页面、云端收藏等
     private func loadEntries() async {
+        // 同一 UUID 也可能已更新，只有最新请求可以回写首页。
+        generation += 1
+        let requestID = generation
         content = nil
+        tabs = [:]
         entries = []
         selectedEntryID = nil
 
         guard let source = selectedSource else { return }
 
-        // 云端收藏要先问插件有没有实现，不然点了只会得到一句报错，等于死路
-        let plugin = try? await registry.source(for: source.uuid)
-        let supportsCloudFavorite = await plugin?.exportsFunction("getCloudFavoriteSceneBundle") ?? false
+        do {
+            let plugin = try await registry.source(for: source.uuid)
+            let exportsLegacy = await plugin.exportsFunction("getCloudFavoriteSceneBundle")
+            let legacy = source.haveCloudFavorite != false && exportsLegacy
+            let exportsCloud = await plugin.exportsFunction("getPluginCloudFavoritePagesBundle")
+            let cloud = source.haveCloudFavorite != false && exportsCloud
+            var items = source.functions.filter { isSupported($0, supportsCloudFavorite: legacy && !cloud) }
+            var home: [PluginHomeTab] = []
+            if source.haveHome != false, await plugin.exportsFunction("getPluginHomePagesBundle") {
+                do {
+                    home = try await fetchTabs(plugin, path: "getPluginHomePagesBundle")
+                } catch {
+                    if items.isEmpty { throw error }
+                }
+            }
+            guard requestID == generation else { return }
+            legacyCloud = legacy
+            for tab in home { tabs[tab.item.id] = tab }
+            items.insert(contentsOf: home.map(\.item), at: 0)
+            if cloud {
+                items.append(.init(id: "ibreeze:cloud", title: "云收藏",
+                                   action: .init(type: "cloudPages", payload: nil)))
+            }
+            entries = items
+        } catch {
+            guard requestID == generation else { return }
+            content = .failed(error.localizedDescription)
+            return
+        }
 
-        entries = source.functions.filter { isSupported($0, supportsCloudFavorite: supportsCloudFavorite) }
-
-        guard let first = entries.first else { return }
+        guard let first = entries.first else {
+            content = .searchOnly(source)
+            return
+        }
         selectedEntryID = first.id
         await loadSelectedEntry()
+    }
+
+    private func fetchTabs(_ plugin: PluginSource, path: String) async throws -> [PluginHomeTab] {
+        let id = plugin.plugin.uuid
+        let response = try await plugin.perform(fnPath: path, payload: ["extern": ["source": id]])
+        let result = PluginHomeTab.parse(response, sourceID: id, group: path)
+        guard !result.isEmpty else { throw PluginError.pluginThrew("插件没有返回可用页面") }
+        return result
     }
 
     private func isSupported(_ entry: PluginFunctionItem, supportsCloudFavorite: Bool) -> Bool {
@@ -87,6 +140,8 @@ final class HomeViewModel {
     }
 
     private func loadSelectedEntry() async {
+        generation += 1
+        let requestID = generation
         content = nil
 
         guard let sourceID = selectedSourceID,
@@ -94,6 +149,29 @@ final class HomeViewModel {
         else { return }
 
         switch entry.action.type {
+        case "inlinePage":
+            content = .page(FunctionPageViewModel(sourceID: sourceID, pageID: entry.id,
+                                                  title: entry.title, page: tabs[entry.id]?.page))
+
+        case "cloudPages":
+            do {
+                let plugin = try await registry.source(for: sourceID)
+                let cloud = try await fetchTabs(plugin, path: "getPluginCloudFavoritePagesBundle")
+                guard requestID == generation, let first = cloud.first else { return }
+                for tab in cloud { tabs[tab.item.id] = tab }
+                entries.removeAll { $0.id == entry.id }
+                entries.append(contentsOf: cloud.map(\.item))
+                await select(entryID: first.item.id)
+            } catch {
+                guard requestID == generation else { return }
+                if legacyCloud, let index = entries.firstIndex(where: { $0.id == entry.id }) {
+                    entries[index].action.type = "openCloudFavorite"
+                    await loadSelectedEntry()
+                } else {
+                    content = .failed(error.localizedDescription)
+                }
+            }
+
         case "openComicList":
             guard let scene = entry.action.payload?.scene, let request = scene.request else {
                 content = .unsupported("该入口没有取数信息")
@@ -115,12 +193,14 @@ final class HomeViewModel {
             do {
                 let source = try await registry.source(for: sourceID)
                 let scene = try await source.cloudFavoriteScene()
+                guard requestID == generation else { return }
                 guard let request = scene.request else {
                     content = .unsupported("云端收藏没有提供取数信息")
                     return
                 }
                 await showList(scene: scene, request: request, sourceID: sourceID)
             } catch {
+                guard requestID == generation else { return }
                 content = .unsupported(error.localizedDescription)
             }
 

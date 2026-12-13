@@ -21,6 +21,7 @@ final class PluginLoginCenter {
 
     /// 可写：根视图拿它当 `.sheet(item:)` 的绑定，关掉时由系统置空
     var request: Request?
+    var signedInPlugin: String?
 
     /// 从任意线程上报
     nonisolated static func report(pluginID: String, message: String = "登录已过期，请重新登录") {
